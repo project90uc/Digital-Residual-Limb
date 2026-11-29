@@ -3,8 +3,10 @@
 Run from source:  python app.py
 Packaged app:     see build.spec
 """
+import os
 import queue
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -61,35 +63,10 @@ class App(tk.Tk):
         ttk.Combobox(settings, textvariable=self.units_var, values=["m", "cm", "mm"], width=6,
                      state="readonly").grid(row=0, column=1, sticky="w", pady=2)
 
-        ttk.Label(settings, text="Detail (mm)").grid(row=1, column=0, sticky="w")
-        self.res_var = tk.DoubleVar(value=2.0)
-        ttk.Spinbox(settings, from_=0.5, to=10, increment=0.5, textvariable=self.res_var,
-                    width=6).grid(row=1, column=1, sticky="w", pady=2)
-        ttk.Label(settings, text="larger = smoother, for noisy scans",
-                  foreground="#666").grid(row=1, column=2, sticky="w", padx=6)
-
+        # Everything else stays at the pipeline defaults, which test_pipeline.py checks.
         self.table_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(settings, text="Scan includes a table or floor (remove it)",
-                        variable=self.table_var).grid(row=2, column=0, columnspan=3, sticky="w", pady=2)
-
-        self.adv_shown = tk.BooleanVar(value=False)
-        ttk.Checkbutton(left, text="Show advanced settings", variable=self.adv_shown,
-                        command=self._toggle_advanced).grid(row=4, column=0, sticky="w", **pad)
-        self.adv = ttk.Frame(left)
-        self.conf_var = tk.StringVar(value="")
-        self.eps_var = tk.DoubleVar(value=12.0)
-        self.cap_var = tk.StringVar(value="auto")
-        ttk.Label(self.adv, text="Min confidence").grid(row=0, column=0, sticky="w")
-        ttk.Entry(self.adv, textvariable=self.conf_var, width=6).grid(row=0, column=1, sticky="w", pady=2)
-        ttk.Label(self.adv, text="blank = keep all", foreground="#666").grid(row=0, column=2, sticky="w", padx=6)
-        ttk.Label(self.adv, text="Cluster gap (mm)").grid(row=1, column=0, sticky="w")
-        ttk.Spinbox(self.adv, from_=2, to=50, increment=1, textvariable=self.eps_var,
-                    width=6).grid(row=1, column=1, sticky="w", pady=2)
-        ttk.Label(self.adv, text="lower if other objects get included",
-                  foreground="#666").grid(row=1, column=2, sticky="w", padx=6)
-        ttk.Label(self.adv, text="Flat cap").grid(row=2, column=0, sticky="w")
-        ttk.Combobox(self.adv, textvariable=self.cap_var, values=["auto", "top", "bottom", "both"],
-                     width=6, state="readonly").grid(row=2, column=1, sticky="w", pady=2)
+                        variable=self.table_var).grid(row=1, column=0, columnspan=2, sticky="w", pady=2)
 
         ttk.Label(left, text="3. Convert", font=("", 11, "bold")).grid(row=6, column=0, sticky="w", **pad)
         self.convert_btn = ttk.Button(left, text="Convert to model", command=self._convert)
@@ -106,6 +83,9 @@ class App(tk.Tk):
 
         self.save_btn = ttk.Button(left, text="Save STL...", command=self._save, state="disabled")
         self.save_btn.grid(row=10, column=0, sticky="ew", **pad)
+        self.open_btn = ttk.Button(left, text="Open saved STL in your 3D/CAD app", command=self._open_saved,
+                                   state="disabled")
+        self.open_btn.grid(row=11, column=0, sticky="ew", **pad)
 
         # preview
         self.summary = tk.Label(right, text="Load a scan and press Convert.", font=("", 12),
@@ -117,12 +97,6 @@ class App(tk.Tk):
         self.canvas = FigureCanvasTkAgg(self.fig, master=right)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
         ttk.Label(right, text="Drag to rotate the preview.", foreground="#666").pack(anchor="w")
-
-    def _toggle_advanced(self):
-        if self.adv_shown.get():
-            self.adv.grid(row=5, column=0, sticky="ew", padx=8, pady=4)
-        else:
-            self.adv.grid_remove()
 
     def _blank_preview(self):
         self.ax.clear()
@@ -139,37 +113,29 @@ class App(tk.Tk):
         if not scan or not Path(scan).is_file():
             messagebox.showerror(APP_NAME, "Choose a scan file first.")
             return
-        try:  # TclError: a number box holds text, e.g. "2,5"
-            argv = [scan, "-o", "", "--units", self.units_var.get(),
-                    "--resolution", str(self.res_var.get()), "--cluster-eps", str(self.eps_var.get()),
-                    "--cap", self.cap_var.get()]
-            if not self.table_var.get():
-                argv.append("--no-table")
-            if self.conf_var.get().strip():
-                argv += ["--min-confidence", self.conf_var.get().strip()]
-            args = pipeline.build_parser().parse_args(argv)
-        except (SystemExit, tk.TclError):
-            messagebox.showerror(APP_NAME, "One of the settings is not valid.")
-            return
+        argv = ["--units", self.units_var.get(), "-o", ""] + ([] if self.table_var.get() else ["--no-table"])
+        args = pipeline.build_parser().parse_args(argv + ["--", scan])  # "--": a path may start with "-"
 
         self._remove_work_dir()
         self.work_dir = Path(tempfile.mkdtemp(prefix="limb_model_"))
         args.out = str(self.work_dir)
         self.convert_btn.config(state="disabled")
         self.save_btn.config(state="disabled")
+        self.open_btn.config(state="disabled")
         self.progress["value"] = 0
         self._log_clear()
         self.summary.config(text="Working...")
         self._blank_preview()
         self.canvas.draw_idle()
+        self.update_idletasks()  # show "Working..." now: loading a big scan blocks repaints for seconds
         threading.Thread(target=self._worker, args=(args,), daemon=True).start()
 
     def _worker(self, args):
         try:
             meta = pipeline.run(args, log=lambda line: self.messages.put(("log", line)))
             mesh = o3d.io.read_triangle_mesh(str(Path(args.out) / "06_solid.ply"))
-            if len(mesh.triangles) > 8000:
-                mesh = mesh.simplify_quadric_decimation(8000)
+            if len(mesh.triangles) > 3000:  # preview only; matplotlib 3D redraws every triangle on drag
+                mesh = mesh.simplify_quadric_decimation(3000)
             self.messages.put(("done", (meta, np.asarray(mesh.vertices), np.asarray(mesh.triangles))))
         except Exception as e:  # show any failure to the user instead of a silent crash
             self.messages.put(("error", f"{e}\n\n{traceback.format_exc(limit=3)}"))
@@ -233,7 +199,16 @@ class App(tk.Tk):
                                             initialfile=default, filetypes=[("STL", "*.stl")])
         if dest:
             shutil.copyfile(src, dest)
+            self.saved = dest
+            self.open_btn.config(state="normal")
             self._log(f"Saved {dest}")
+
+    def _open_saved(self):
+        """Opens the SAVED copy (never the temp file) in the app the OS uses for .stl files."""
+        if sys.platform.startswith("win"):
+            os.startfile(self.saved)
+        else:
+            subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", self.saved])
 
     def _remove_work_dir(self):
         if self.work_dir:

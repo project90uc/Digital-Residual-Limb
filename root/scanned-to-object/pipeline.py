@@ -104,7 +104,8 @@ def step_normals(pc, args, meta):
 def step_surface(pc, args, meta):
     # width = size of the finest cells in mm (same units as the points)
     mesh, _ = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
-        pc, depth=0, width=args.resolution, scale=1.1, linear_fit=False)
+        pc, depth=0, width=args.resolution, scale=1.1, linear_fit=False,
+        n_threads=1)  # multi-threaded Poisson hard-crashed ~1 in 25 runs ("Failed to close loop"); 1 thread: 0/80, same speed
     return mesh, {"cell_mm": args.resolution, "triangles": len(mesh.triangles)}
 
 
@@ -136,7 +137,7 @@ def step_solid(mesh, args, meta):
     handles = max(0, (2 - tm.euler_number) // 2)
     if handles:
         info["warning"] = (f"surface has {handles} tunnel(s), usually scan noise. "
-                           f"Try a larger resolution / Detail value (now {args.resolution} mm).")
+                           f"Re-run pipeline.py with a larger --resolution (now {args.resolution} mm).")
     info.update({"watertight": bool(tm.is_watertight), "tunnels": int(handles),
                  "volume_cm3": float(tm.volume / 1000) if tm.is_watertight else None,
                  "size_mm": np.round(tm.extents, 1).tolist()})
