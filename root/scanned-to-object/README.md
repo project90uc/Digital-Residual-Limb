@@ -13,7 +13,11 @@ pip install -r requirements.txt
 On Apple Silicon Macs, Open3D also needs `libusb` from Homebrew: `brew install libusb`.
 
 ## Desktop app
-`app.py` is a simple window for non-technical users: choose a scan, press "Convert to model", check the 3D preview, then "Save STL". A few extra options (minimum confidence, cluster gap, which end to cap) are under "Show advanced settings".
+`app.py` is a simple window for non-technical users: choose a scan, press "Convert to model", check the 3D preview, then "Save STL". "Open saved STL" opens the saved file in whatever app your computer uses for `.stl` files (Blender, SolidWorks, ...). To change that app: Finder → Get Info → *Open with* → *Change All* (macOS), or right-click → *Open with* → *Choose another app* → *Always* (Windows).
+
+The app only asks for the file's units and whether the scan includes a table. Every other setting uses the defaults that `test_pipeline.py` checks. To tune them, use `pipeline.py` directly.
+
+SolidWorks opens STL files as a mesh ("graphics body"). You can view and measure it, but not edit it with features.
 
 Run from source:
 ```bash
