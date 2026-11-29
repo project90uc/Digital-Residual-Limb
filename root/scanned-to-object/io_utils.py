@@ -24,7 +24,10 @@ def load_points(path, units="m", min_confidence=None):
 
     if arr.shape[1] < 3:
         raise ValueError(f"{path} has fewer than 3 numeric columns")
-    if min_confidence is not None and arr.shape[1] >= 4:
+    if min_confidence is not None:
+        if arr.shape[1] < 4:  # binary PLYs lose confidence here too (Open3D reads xyz only)
+            raise ValueError(f"{path} has no confidence column to filter on. Clear Min confidence, "
+                             "or use a text or ASCII PLY file with confidence.")
         arr = arr[arr[:, 3] >= min_confidence]
 
     xyz = arr[:, :3] * UNIT_TO_MM[units]

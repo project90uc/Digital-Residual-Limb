@@ -88,7 +88,6 @@ python pipeline.py out/03_clean.ply -o out/ --from 4
 | `--voxel` | `0` | mm. Downsample dense scans to speed things up. |
 | `--cap auto\|top\|bottom\|both` | `auto` | Which open end to cut flat. Auto picks the end with no data near the axis. |
 | `--no-cap` | off | Keep Poisson's closed surface as-is |
-| `--poissonrecon <path>` | off | Use the [mkazhdan/PoissonRecon](https://github.com/mkazhdan/PoissonRecon) binary instead of Open3D (`--point-weight` applies) |
 
 Run `python pipeline.py --help` for every option.
 
@@ -102,9 +101,12 @@ python compare.py <test file> <reference file> -o compare_out/
 - The two are aligned automatically (PCA, then ICP), so they don't need to share a coordinate frame. Use `--no-align` if they already do.
 - Only the part of the test along the reference's length is scored. Use `--no-crop` to score everything.
 
+How it measures: a scan point has no exact twin in the CAD model, so for every test point the closest point on the reference surface is found, and the offset between them is the error. That only shows whether the test sits on the true surface, so it also checks the reverse: is every part of the reference covered by test data? That catches holes and missing regions.
+
 Outputs:
-- `report.json`: mean, median, p95 and max error (mm), % within 1 and 2 mm, fitted scale error. Positive signed error means the test lies outside the reference surface.
-- `error_report.png`: error histogram, error along the limb, mid-length cross-section overlay
+- `report.json`: mean, median, p95 and max error (mm), % within 1 and 2 mm, fitted scale error. Positive signed error means the test lies outside the reference surface. `coverage_2mm_pct` is the % of the reference surface with test data within 2 mm, and `max_gap_mm` is the largest uncovered spot.
+- `points.csv`: one row per test point, in the reference file's coordinates (mm): its `x,y,z`, the closest point on the CAD model `cad_x,cad_y,cad_z`, the offset `dx,dy,dz`, and `signed_mm`. Open it in Excel, or sort by `signed_mm` to find the worst spots.
+- `error_report.png`: error histogram, error along the limb (tip at the left, brim at the right), cross-section overlay. The title names both files.
 - `error_colored.ply`: test points colored by error
 
 ## Test without a scanner
@@ -113,6 +115,8 @@ python make_test_cast.py                     # writes fake_scan.ply + reference_
 python pipeline.py fake_scan.ply -o out/
 python compare.py out/06_solid.stl reference_limb.stl
 ```
+`python test_pipeline.py` runs these three steps and fails if the result isn't watertight, the mean error is 0.5 mm or more, or part of the limb is missing. It also checks the comparison itself against known answers: a moved copy must score 0 mm, a surface pushed out 1 mm must read +1 mm at every point, a 2% larger copy must read +2% scale, and a missing patch must show up in coverage. The app build workflow runs it before building.
+
 The synthetic case is a limb with a bony prominence, sampled from inside a cast, with 1.5 mm noise, 1% outliers and a table. The expected result is a watertight solid with a mean error of about 0.2 to 0.25 mm (it varies slightly between machines).
 
 ## AI assistance

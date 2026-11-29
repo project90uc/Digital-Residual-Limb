@@ -3,10 +3,8 @@
 Run from source:  python app.py
 Packaged app:     see build.spec
 """
-import os
 import queue
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -22,7 +20,6 @@ from matplotlib.figure import Figure
 import numpy as np
 import open3d as o3d
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pipeline
 
 APP_NAME = "Scan to Limb Model"
@@ -37,7 +34,6 @@ class App(tk.Tk):
         self.minsize(900, 560)
         self.messages = queue.Queue()
         self.work_dir = None
-        self.running = False
         self._build_ui()
         self.after(100, self._poll)
 
@@ -108,13 +104,8 @@ class App(tk.Tk):
         self.log.grid(row=9, column=0, sticky="nsew", **pad)
         left.rowconfigure(9, weight=1)
 
-        btns = ttk.Frame(left)
-        btns.grid(row=10, column=0, sticky="ew", **pad)
-        self.save_btn = ttk.Button(btns, text="Save STL...", command=self._save, state="disabled")
-        self.save_btn.pack(side="left", fill="x", expand=True)
-        self.folder_btn = ttk.Button(btns, text="Show working files", command=self._open_folder,
-                                     state="disabled")
-        self.folder_btn.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        self.save_btn = ttk.Button(left, text="Save STL...", command=self._save, state="disabled")
+        self.save_btn.grid(row=10, column=0, sticky="ew", **pad)
 
         # preview
         self.summary = tk.Label(right, text="Load a scan and press Convert.", font=("", 12),
@@ -148,26 +139,24 @@ class App(tk.Tk):
         if not scan or not Path(scan).is_file():
             messagebox.showerror(APP_NAME, "Choose a scan file first.")
             return
-        argv = [scan, "-o", "", "--units", self.units_var.get(),
-                "--resolution", str(self.res_var.get()), "--cluster-eps", str(self.eps_var.get()),
-                "--cap", self.cap_var.get()]
-        if not self.table_var.get():
-            argv.append("--no-table")
-        if self.conf_var.get().strip():
-            argv += ["--min-confidence", self.conf_var.get().strip()]
-
-        self.work_dir = Path(tempfile.mkdtemp(prefix="limb_model_"))
-        argv[2] = str(self.work_dir)
-        try:
+        try:  # TclError: a number box holds text, e.g. "2,5"
+            argv = [scan, "-o", "", "--units", self.units_var.get(),
+                    "--resolution", str(self.res_var.get()), "--cluster-eps", str(self.eps_var.get()),
+                    "--cap", self.cap_var.get()]
+            if not self.table_var.get():
+                argv.append("--no-table")
+            if self.conf_var.get().strip():
+                argv += ["--min-confidence", self.conf_var.get().strip()]
             args = pipeline.build_parser().parse_args(argv)
-        except SystemExit:
+        except (SystemExit, tk.TclError):
             messagebox.showerror(APP_NAME, "One of the settings is not valid.")
             return
 
-        self.running = True
+        self._remove_work_dir()
+        self.work_dir = Path(tempfile.mkdtemp(prefix="limb_model_"))
+        args.out = str(self.work_dir)
         self.convert_btn.config(state="disabled")
         self.save_btn.config(state="disabled")
-        self.folder_btn.config(state="disabled")
         self.progress["value"] = 0
         self._log_clear()
         self.summary.config(text="Working...")
@@ -203,10 +192,8 @@ class App(tk.Tk):
         self.after(100, self._poll)
 
     def _finish(self, meta, verts, faces):
-        self.running = False
         self.convert_btn.config(state="normal")
         self.save_btn.config(state="normal")
-        self.folder_btn.config(state="normal")
         size = " x ".join(f"{v:.0f}" for v in meta.get("size_mm", []))
         vol = meta.get("volume_cm3")
         text = f"Size {size} mm"
@@ -219,7 +206,6 @@ class App(tk.Tk):
         self._draw(verts, faces)
 
     def _fail(self, msg):
-        self.running = False
         self.convert_btn.config(state="normal")
         self.summary.config(text="Conversion failed.")
         self._log("ERROR: " + msg.splitlines()[0])
@@ -249,14 +235,9 @@ class App(tk.Tk):
             shutil.copyfile(src, dest)
             self._log(f"Saved {dest}")
 
-    def _open_folder(self):
-        path = str(self.work_dir)
-        if sys.platform.startswith("win"):
-            os.startfile(path)
-        elif sys.platform == "darwin":
-            subprocess.run(["open", path])
-        else:
-            subprocess.run(["xdg-open", path])
+    def _remove_work_dir(self):
+        if self.work_dir:
+            shutil.rmtree(self.work_dir, ignore_errors=True)
 
     # ------------------------------------------------------------ log
     def _log(self, line):
@@ -278,3 +259,4 @@ if __name__ == "__main__":
     if files:
         app.scan_var.set(files[0])
     app.mainloop()
+    app._remove_work_dir()

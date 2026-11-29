@@ -6,4 +6,4 @@ mapbox-earcut
 matplotlib
 shapely
 pymeshfix
-networkx
+networkx         # trimesh needs it for the cross-section in compare.py

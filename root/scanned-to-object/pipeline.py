@@ -16,17 +16,12 @@ Example:
 """
 import argparse
 import json
-import shutil
-import subprocess
-import tempfile
 from pathlib import Path
 
 import numpy as np
 import open3d as o3d
 import trimesh
 
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 from io_utils import load_points
 
 STEPS = ["load", "isolate", "clean", "normals", "surface", "solid"]
@@ -73,7 +68,7 @@ def step_isolate(pc, args, meta):
     pts = np.asarray(pc.points)
     h = pts @ n + plane[3]
     if np.median(h) < 0:  # make "up" point toward the object
-        n, h, plane = -n, -h, -np.asarray(plane)
+        n, h = -n, -h
     keep = h > args.table_dist
     obj = pc.select_by_index(np.where(keep)[0])
     labels = np.asarray(obj.cluster_dbscan(eps=args.cluster_eps, min_points=10))
@@ -81,8 +76,7 @@ def step_isolate(pc, args, meta):
         raise RuntimeError("No cluster found above the table. Try a larger --cluster-eps.")
     biggest = np.bincount(labels[labels >= 0]).argmax()
     obj = obj.select_by_index(np.where(labels == biggest)[0])
-    return obj, {"table_normal": n.tolist(), "table_offset": float(plane[3]),
-                 "table_points_removed": len(inliers), "points": len(obj.points)}
+    return obj, {"table_normal": n.tolist(), "table_points_removed": len(inliers), "points": len(obj.points)}
 
 
 def step_clean(pc, args, meta):
@@ -108,30 +102,10 @@ def step_normals(pc, args, meta):
 
 
 def step_surface(pc, args, meta):
-    if args.poissonrecon:
-        pts = np.asarray(pc.points)
-        depth = args.depth or int(np.ceil(np.log2((pts.max(0) - pts.min(0)).max() * 1.1 / args.resolution)))
-        mesh = _poissonrecon_binary(pc, args, depth)
-        info = {"depth": depth}
-    elif args.depth:
-        mesh, _ = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(pc, depth=args.depth, scale=1.1)
-        info = {"depth": args.depth}
-    else:  # width = size of the finest cells in mm (same units as the points)
-        mesh, _ = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
-            pc, depth=0, width=args.resolution, scale=1.1, linear_fit=False)
-        info = {"cell_mm": args.resolution}
-    info["triangles"] = len(mesh.triangles)
-    return mesh, info
-
-
-def _poissonrecon_binary(pc, args, depth):
-    tmp = Path(tempfile.mkdtemp())
-    o3d.io.write_point_cloud(str(tmp / "in.ply"), pc, write_ascii=False)
-    subprocess.run([args.poissonrecon, "--in", str(tmp / "in.ply"), "--out", str(tmp / "out.ply"),
-                    "--depth", str(depth), "--pointWeight", str(args.point_weight)], check=True)
-    mesh = o3d.io.read_triangle_mesh(str(tmp / "out.ply"))
-    shutil.rmtree(tmp)
-    return mesh
+    # width = size of the finest cells in mm (same units as the points)
+    mesh, _ = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
+        pc, depth=0, width=args.resolution, scale=1.1, linear_fit=False)
+    return mesh, {"cell_mm": args.resolution, "triangles": len(mesh.triangles)}
 
 
 def step_solid(mesh, args, meta):
@@ -200,9 +174,6 @@ def build_parser():
     p.add_argument("--outlier-std", type=float, default=2.0)
     p.add_argument("--resolution", type=float, default=2.0,
                    help="mm; Poisson cell size. Smaller = more detail but also fits noise")
-    p.add_argument("--depth", type=int, default=None, help="override Poisson depth directly")
-    p.add_argument("--point-weight", type=float, default=10.0, help="PoissonRecon binary only")
-    p.add_argument("--poissonrecon", default=None, help="path to mkazhdan PoissonRecon binary")
     p.add_argument("--cap", default="auto", choices=["auto", "top", "bottom", "both"],
                    help="which open end to cut flat; auto finds the end with no data")
     p.add_argument("--no-cap", action="store_true")
